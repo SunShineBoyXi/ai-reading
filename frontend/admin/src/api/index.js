@@ -18,6 +18,11 @@ export const updateStudent = (data) => api.put('/srms/student/save', data)
 export const deleteStudent = (id) => api.delete('/srms/student/delete', { params: { student_id: id } })
 export const importStudents = (file) => { const fd = new FormData(); fd.append('file', file); return api.post('/srms/student/import', fd) }
 export const getStudentStats = () => api.get('/srms/student/stats')
+// 学生批量操作
+export const batchDeleteStudents = (ids) => api.post('/srms/student/batch-delete', { ids })
+export const batchAssignClass = (data) => api.post('/srms/student/batch-assign-class', data)
+export const batchToggleStatus = (data) => api.post('/srms/student/batch-toggle-status', data)
+export const batchResetPassword = (ids) => api.post('/srms/student/batch-reset-password', { ids })
 
 // 阅读记录
 export const searchRecords = (data) => api.post('/srms/readingreport/search', data)
