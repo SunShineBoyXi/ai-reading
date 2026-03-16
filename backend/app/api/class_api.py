@@ -58,11 +58,11 @@ def list_classes(
     class_name: Optional[str] = None,
     status: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取班级列表"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     query = db.query(Class)
@@ -118,11 +118,11 @@ def list_classes(
 def create_class(
     class_data: ClassCreate,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """创建班级"""
     # 只有管理员可以创建
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     # 检查年级+班级号是否重复
@@ -166,11 +166,11 @@ def create_class(
 def get_class_detail(
     class_id: int,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取班级详情"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     cls = db.query(Class).filter(Class.id == class_id).first()
@@ -218,11 +218,11 @@ def update_class(
     class_id: int,
     class_data: ClassUpdate,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """更新班级"""
     # 只有管理员可以更新
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     cls = db.query(Class).filter(Class.id == class_id).first()
@@ -269,11 +269,11 @@ def update_class(
 def delete_class(
     class_id: int,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """删除班级"""
     # 只有管理员可以删除
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     cls = db.query(Class).filter(Class.id == class_id).first()

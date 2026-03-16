@@ -20,11 +20,10 @@ api.interceptors.response.use(
     const msg = err.response?.data?.detail || '请求失败'
     ElMessage.error(msg)
     if (err.response?.status === 401) {
-      localStorage.removeItem('token')
-      localStorage.removeItem('userId')
-      localStorage.removeItem('name')
-      localStorage.removeItem('role')
-      window.location.href = '/login'
+      localStorage.clear()
+      if (window.location.pathname !== '/admin/login') {
+        window.location.href = '/admin/login'
+      }
     }
     return Promise.reject(err)
   }

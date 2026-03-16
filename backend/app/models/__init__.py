@@ -5,6 +5,7 @@ from app.models.chat_message import ChatMessage
 from app.models.article import Article
 from app.models.question import Question, AnswerRecord, WrongQuestion
 from app.models.class_model import Class, ActivityLog, SystemConfig, RankingCache
+from app.models.operation_log import OperationLog
 from app.core.database import Base
 
 __all__ = [
@@ -12,4 +13,5 @@ __all__ = [
     "ReadingRecord", "StudentChat", "ClassDiscussion", "DiscussionMessage",
     "ChatMessage", "ReadingTask", "Article", "Question", "AnswerRecord",
     "WrongQuestion", "Class", "ActivityLog", "SystemConfig", "RankingCache",
+    "OperationLog",
 ]

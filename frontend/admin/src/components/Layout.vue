@@ -25,6 +25,38 @@
           <el-icon><User /></el-icon>
           <span>用户管理</span>
         </el-menu-item>
+        <el-menu-item index="/students">
+          <el-icon><UserFilled /></el-icon>
+          <span>学生管理</span>
+        </el-menu-item>
+        <el-menu-item index="/classes">
+          <el-icon><School /></el-icon>
+          <span>班级管理</span>
+        </el-menu-item>
+        <el-menu-item index="/reading">
+          <el-icon><Reading /></el-icon>
+          <span>阅读记录</span>
+        </el-menu-item>
+        <el-menu-item index="/reading/reports">
+          <el-icon><Document /></el-icon>
+          <span>班级报告</span>
+        </el-menu-item>
+        <el-menu-item index="/chat">
+          <el-icon><ChatDotRound /></el-icon>
+          <span>聊天记录</span>
+        </el-menu-item>
+        <el-menu-item index="/discussion">
+          <el-icon><ChatLineRound /></el-icon>
+          <span>讨论管理</span>
+        </el-menu-item>
+        <el-menu-item index="/questions">
+          <el-icon><QuestionFilled /></el-icon>
+          <span>题目管理</span>
+        </el-menu-item>
+        <el-menu-item index="/statistics">
+          <el-icon><TrendCharts /></el-icon>
+          <span>数据统计</span>
+        </el-menu-item>
       </el-menu>
       <div class="sidebar-footer">
         <div class="sidebar-version">v1.0</div>

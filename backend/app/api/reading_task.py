@@ -1,12 +1,17 @@
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from app.core.database import get_db
 from app.core.security import get_current_user, get_current_student
-from app.models.user import SysUser
+from app.models.user import SysUser, TeacherClass
 from app.models.student import ReadingTask, ReadingRecord, Student
+from app.schemas.batch_schemas import (
+    BatchDeleteTaskRequest, BatchAssignTaskRequest, 
+    BatchUpdateDeadlineRequest, BatchOperationResult
+)
+from app.utils.operation_logger import log_operation
 
 router = APIRouter(prefix="/api/reading-tasks", tags=["阅读任务"])
 
@@ -274,5 +279,325 @@ def get_task_submissions(
     }
 
 
-# 需要导入 TeacherClass
-from app.models.user import TeacherClass
+
+
+# ==================== 批量操作接口 ====================
+
+@router.post("/batch-delete", response_model=BatchOperationResult)
+def batch_delete_tasks(
+    req: BatchDeleteTaskRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量删除阅读任务
+    
+    - 超管/管理员可删除所有任务
+    - 教师只能删除自己创建的任务
+    - 使用事务确保数据一致性
+    """
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    deleted_ids = []
+    
+    try:
+        for task_id in req.task_ids:
+            try:
+                task = db.query(ReadingTask).filter(ReadingTask.id == task_id).first()
+                if not task:
+                    failed_items.append({
+                        "id": task_id,
+                        "reason": "任务不存在"
+                    })
+                    fail_count += 1
+                    continue
+                
+                # 权限校验：教师只能删除自己创建的任务
+                if current_user.role == 2 and task.creator_id != current_user.id:
+                    failed_items.append({
+                        "id": task_id,
+                        "title": task.title,
+                        "reason": "权限不足，只能删除自己创建的任务"
+                    })
+                    fail_count += 1
+                    continue
+                
+                db.delete(task)
+                deleted_ids.append(task_id)
+                success_count += 1
+                
+            except Exception as e:
+                db.rollback()
+                failed_items.append({
+                    "id": task_id,
+                    "reason": f"删除失败: {str(e)}"
+                })
+                fail_count += 1
+        
+        db.commit()
+        
+        # 记录操作日志
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_delete_tasks",
+            resource_type="task",
+            resource_ids=deleted_ids,
+            details={
+                "success_count": success_count,
+                "fail_count": fail_count
+            },
+            request=request,
+            status="success" if fail_count == 0 else "partial_success"
+        )
+        
+    except Exception as e:
+        db.rollback()
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_delete_tasks",
+            resource_type="task",
+            resource_ids=req.task_ids,
+            request=request,
+            status="failed",
+            error_message=str(e)
+        )
+        raise HTTPException(status_code=500, detail=f"批量删除任务失败: {str(e)}")
+    
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.task_ids),
+        failed_items=failed_items,
+        message=f"成功删除 {success_count} 个任务，失败 {fail_count} 个"
+    )
+
+
+@router.post("/batch-assign", response_model=BatchOperationResult)
+def batch_assign_tasks(
+    req: BatchAssignTaskRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量分配阅读任务给学生
+    
+    - 为指定学生创建阅读记录（草稿状态）
+    - 如果学生已有该任务的记录，则跳过
+    - 超管/管理员可分配所有任务
+    - 教师只能分配自己创建的任务
+    """
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    created_records = []
+    
+    # 验证任务权限
+    tasks = db.query(ReadingTask).filter(ReadingTask.id.in_(req.task_ids)).all()
+    if len(tasks) != len(req.task_ids):
+        found_ids = {t.id for t in tasks}
+        missing_ids = set(req.task_ids) - found_ids
+        raise HTTPException(status_code=404, detail=f"任务不存在: {missing_ids}")
+    
+    # 教师权限检查
+    if current_user.role == 2:
+        for task in tasks:
+            if task.creator_id != current_user.id:
+                raise HTTPException(status_code=403, detail=f"无权分配任务: {task.title}")
+    
+    # 验证学生存在
+    students = db.query(Student).filter(Student.id.in_(req.student_ids)).all()
+    if len(students) != len(req.student_ids):
+        found_ids = {s.id for s in students}
+        missing_ids = set(req.student_ids) - found_ids
+        raise HTTPException(status_code=404, detail=f"学生不存在: {missing_ids}")
+    
+    try:
+        for task in tasks:
+            for student in students:
+                try:
+                    # 检查是否已存在记录
+                    existing = db.query(ReadingRecord).filter(
+                        ReadingRecord.task_id == task.id,
+                        ReadingRecord.student_id == student.id
+                    ).first()
+                    
+                    if existing:
+                        failed_items.append({
+                            "task_id": task.id,
+                            "student_id": student.id,
+                            "task_title": task.title,
+                            "student_name": student.name,
+                            "reason": "该学生已有此任务记录"
+                        })
+                        fail_count += 1
+                        continue
+                    
+                    # 创建阅读记录（草稿状态）
+                    record = ReadingRecord(
+                        student_id=student.id,
+                        task_id=task.id,
+                        book_name=task.book_name,
+                        report="",
+                        status=0,  # 草稿
+                        word_count=0,
+                        score=0
+                    )
+                    db.add(record)
+                    created_records.append({
+                        "task_id": task.id,
+                        "student_id": student.id
+                    })
+                    success_count += 1
+                    
+                except Exception as e:
+                    db.rollback()
+                    failed_items.append({
+                        "task_id": task.id,
+                        "student_id": student.id,
+                        "reason": f"分配失败: {str(e)}"
+                    })
+                    fail_count += 1
+        
+        db.commit()
+        
+        # 记录操作日志
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_assign_tasks",
+            resource_type="task",
+            resource_ids=req.task_ids,
+            details={
+                "student_ids": req.student_ids,
+                "success_count": success_count,
+                "fail_count": fail_count
+            },
+            request=request,
+            status="success" if fail_count == 0 else "partial_success"
+        )
+        
+    except Exception as e:
+        db.rollback()
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_assign_tasks",
+            resource_type="task",
+            resource_ids=req.task_ids,
+            details={"student_ids": req.student_ids},
+            request=request,
+            status="failed",
+            error_message=str(e)
+        )
+        raise HTTPException(status_code=500, detail=f"批量分配任务失败: {str(e)}")
+    
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.task_ids) * len(req.student_ids),
+        failed_items=failed_items,
+        message=f"成功分配 {success_count} 条任务记录，失败 {fail_count} 条"
+    )
+
+
+@router.post("/batch-update-deadline", response_model=BatchOperationResult)
+def batch_update_deadline(
+    req: BatchUpdateDeadlineRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量更新任务截止时间
+    
+    - 超管/管理员可更新所有任务
+    - 教师只能更新自己创建的任务
+    """
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    updated_ids = []
+    
+    # 解析截止时间
+    try:
+        deadline_dt = datetime.fromisoformat(req.deadline.replace('Z', '+00:00'))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"截止时间格式错误: {str(e)}")
+    
+    try:
+        for task_id in req.task_ids:
+            try:
+                task = db.query(ReadingTask).filter(ReadingTask.id == task_id).first()
+                if not task:
+                    failed_items.append({
+                        "id": task_id,
+                        "reason": "任务不存在"
+                    })
+                    fail_count += 1
+                    continue
+                
+                # 权限校验：教师只能更新自己创建的任务
+                if current_user.role == 2 and task.creator_id != current_user.id:
+                    failed_items.append({
+                        "id": task_id,
+                        "title": task.title,
+                        "reason": "权限不足，只能更新自己创建的任务"
+                    })
+                    fail_count += 1
+                    continue
+                
+                task.deadline = deadline_dt
+                task.updated_at = datetime.now()
+                updated_ids.append(task_id)
+                success_count += 1
+                
+            except Exception as e:
+                db.rollback()
+                failed_items.append({
+                    "id": task_id,
+                    "reason": f"更新失败: {str(e)}"
+                })
+                fail_count += 1
+        
+        db.commit()
+        
+        # 记录操作日志
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_update_deadline",
+            resource_type="task",
+            resource_ids=updated_ids,
+            details={
+                "deadline": req.deadline,
+                "success_count": success_count,
+                "fail_count": fail_count
+            },
+            request=request,
+            status="success" if fail_count == 0 else "partial_success"
+        )
+        
+    except Exception as e:
+        db.rollback()
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_update_deadline",
+            resource_type="task",
+            resource_ids=req.task_ids,
+            details={"deadline": req.deadline},
+            request=request,
+            status="failed",
+            error_message=str(e)
+        )
+        raise HTTPException(status_code=500, detail=f"批量更新截止时间失败: {str(e)}")
+    
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.task_ids),
+        failed_items=failed_items,
+        message=f"成功更新 {success_count} 个任务截止时间，失败 {fail_count} 个"
+    )

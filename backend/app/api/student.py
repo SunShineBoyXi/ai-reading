@@ -1,13 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role, create_student_token
 from app.models.user import SysUser, TeacherClass
 from app.models.student import Student, ReadingRecord
+from app.utils.operation_logger import log_operation
 from app.schemas.schemas import (
     StudentCreate, StudentUpdate, StudentOut, StudentSearch,
     StudentLogin, PageResponse, StatsOut,
+)
+from app.schemas.batch_schemas import (
+    BatchDeleteRequest, BatchAssignClassRequest, 
+    BatchToggleStatusRequest, BatchResetPasswordRequest,
+    BatchOperationResult,
 )
 
 router = APIRouter(prefix="/srms/student", tags=["学生管理"])
@@ -181,3 +187,355 @@ def student_login(req: StudentLogin, db: Session = Depends(get_db)):
         "class_name": student.class_name,
         "token": token,
     }
+
+
+# ==================== 批量操作接口 ====================
+
+@router.post("/batch-delete", response_model=BatchOperationResult)
+def batch_delete_students(
+    req: BatchDeleteRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量删除学生
+    
+    - 超管/管理员可删除所有学生
+    - 教师只能删除自己管理班级的学生
+    - 使用事务确保数据一致性
+    - 返回详细的成功/失败信息
+    """
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    deleted_ids = []
+    
+    # 获取教师班级过滤
+    class_filter = get_teacher_class_filter(db, current_user)
+    
+    try:
+        for student_id in req.ids:
+            try:
+                student = db.query(Student).filter(Student.id == student_id).first()
+                if not student:
+                    failed_items.append({
+                        "id": student_id,
+                        "reason": "学生不存在"
+                    })
+                    fail_count += 1
+                    continue
+                
+                # 权限校验：教师只能删除自己管理班级的学生
+                if class_filter is not None:
+                    if (student.grade, student.class_name) not in class_filter:
+                        failed_items.append({
+                            "id": student_id,
+                            "name": student.name,
+                            "reason": "权限不足，只能删除自己管理班级的学生"
+                        })
+                        fail_count += 1
+                        continue
+                
+                db.delete(student)
+                deleted_ids.append(student_id)
+                success_count += 1
+                
+            except Exception as e:
+                db.rollback()
+                failed_items.append({
+                    "id": student_id,
+                    "reason": f"删除失败: {str(e)}"
+                })
+                fail_count += 1
+        
+        db.commit()
+        
+        # 记录操作日志
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_delete_students",
+            resource_type="student",
+            resource_ids=deleted_ids,
+            details={
+                "success_count": success_count,
+                "fail_count": fail_count,
+                "failed_items": failed_items
+            },
+            request=request,
+            status="success" if fail_count == 0 else "partial_success"
+        )
+        
+    except Exception as e:
+        db.rollback()
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_delete_students",
+            resource_type="student",
+            resource_ids=req.ids,
+            request=request,
+            status="failed",
+            error_message=str(e)
+        )
+        raise HTTPException(status_code=500, detail=f"批量删除失败: {str(e)}")
+    
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.ids),
+        failed_items=failed_items,
+        message=f"成功删除 {success_count} 个学生，失败 {fail_count} 个"
+    )
+
+
+@router.post("/batch-assign-class", response_model=BatchOperationResult)
+def batch_assign_class(
+    req: BatchAssignClassRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量分配班级
+    
+    - 超管/管理员可分配所有学生
+    - 教师只能分配自己管理班级的学生
+    - 使用事务确保数据一致性
+    """
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    updated_ids = []
+    
+    # 获取教师班级过滤
+    class_filter = get_teacher_class_filter(db, current_user)
+    
+    try:
+        for student_id in req.ids:
+            try:
+                student = db.query(Student).filter(Student.id == student_id).first()
+                if not student:
+                    failed_items.append({
+                        "id": student_id,
+                        "reason": "学生不存在"
+                    })
+                    fail_count += 1
+                    continue
+                
+                # 权限校验：教师只能操作自己管理班级的学生
+                if class_filter is not None:
+                    if (student.grade, student.class_name) not in class_filter:
+                        failed_items.append({
+                            "id": student_id,
+                            "name": student.name,
+                            "reason": "权限不足，只能操作自己管理班级的学生"
+                        })
+                        fail_count += 1
+                        continue
+                
+                # 更新班级信息
+                student.grade = req.grade
+                student.class_name = req.class_name
+                updated_ids.append(student_id)
+                success_count += 1
+                
+            except Exception as e:
+                db.rollback()
+                failed_items.append({
+                    "id": student_id,
+                    "reason": f"分配失败: {str(e)}"
+                })
+                fail_count += 1
+        
+        db.commit()
+        
+        # 记录操作日志
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_assign_class",
+            resource_type="student",
+            resource_ids=updated_ids,
+            details={
+                "grade": req.grade,
+                "class_name": req.class_name,
+                "success_count": success_count,
+                "fail_count": fail_count
+            },
+            request=request,
+            status="success" if fail_count == 0 else "partial_success"
+        )
+        
+    except Exception as e:
+        db.rollback()
+        log_operation(
+            db=db,
+            user=current_user,
+            operation="batch_assign_class",
+            resource_type="student",
+            resource_ids=req.ids,
+            details={"grade": req.grade, "class_name": req.class_name},
+            request=request,
+            status="failed",
+            error_message=str(e)
+        )
+        raise HTTPException(status_code=500, detail=f"批量分配班级失败: {str(e)}")
+    
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.ids),
+        failed_items=failed_items,
+        message=f"成功分配 {success_count} 个学生到 {req.grade}{req.class_name}，失败 {fail_count} 个"
+    )
+
+
+@router.post("/batch-toggle-status", response_model=BatchOperationResult)
+def batch_toggle_status(
+    req: BatchToggleStatusRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量启用/禁用学生
+    
+    注意：当前 Student 表没有 is_active 字段，此接口为预留功能
+    如需启用，需先在数据库添加 is_active 字段
+    """
+    # 检查 Student 模型是否有 is_active 字段
+    if not hasattr(Student, 'is_active'):
+        raise HTTPException(
+            status_code=501, 
+            detail="Student 表缺少 is_active 字段，请先执行数据库迁移"
+        )
+    
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    
+    class_filter = get_teacher_class_filter(db, current_user)
+    
+    try:
+        for student_id in req.ids:
+            try:
+                student = db.query(Student).filter(Student.id == student_id).first()
+                if not student:
+                    failed_items.append({
+                        "id": student_id,
+                        "reason": "学生不存在"
+                    })
+                    fail_count += 1
+                    continue
+                
+                # 权限校验
+                if class_filter is not None:
+                    if (student.grade, student.class_name) not in class_filter:
+                        failed_items.append({
+                            "id": student_id,
+                            "name": student.name,
+                            "reason": "权限不足"
+                        })
+                        fail_count += 1
+                        continue
+                
+                student.is_active = req.is_active
+                success_count += 1
+                
+            except Exception as e:
+                db.rollback()
+                failed_items.append({
+                    "id": student_id,
+                    "reason": f"操作失败: {str(e)}"
+                })
+                fail_count += 1
+        
+        db.commit()
+        
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"批量操作失败: {str(e)}")
+    
+    status_text = "启用" if req.is_active else "禁用"
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.ids),
+        failed_items=failed_items,
+        message=f"成功{status_text} {success_count} 个学生，失败 {fail_count} 个"
+    )
+
+
+@router.post("/batch-reset-password", response_model=BatchOperationResult)
+def batch_reset_password(
+    req: BatchResetPasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+):
+    """批量重置密码
+    
+    注意：当前 Student 表没有 password 字段，此接口为预留功能
+    如需启用，需先在数据库添加 password 字段
+    """
+    # 检查 Student 模型是否有 password 字段
+    if not hasattr(Student, 'password'):
+        raise HTTPException(
+            status_code=501, 
+            detail="Student 表缺少 password 字段，请先执行数据库迁移"
+        )
+    
+    success_count = 0
+    fail_count = 0
+    failed_items = []
+    
+    class_filter = get_teacher_class_filter(db, current_user)
+    
+    # 导入密码哈希函数
+    from app.core.security import hash_password
+    hashed_password = hash_password(req.new_password)
+    
+    try:
+        for student_id in req.ids:
+            try:
+                student = db.query(Student).filter(Student.id == student_id).first()
+                if not student:
+                    failed_items.append({
+                        "id": student_id,
+                        "reason": "学生不存在"
+                    })
+                    fail_count += 1
+                    continue
+                
+                # 权限校验
+                if class_filter is not None:
+                    if (student.grade, student.class_name) not in class_filter:
+                        failed_items.append({
+                            "id": student_id,
+                            "name": student.name,
+                            "reason": "权限不足"
+                        })
+                        fail_count += 1
+                        continue
+                
+                student.password = hashed_password
+                success_count += 1
+                
+            except Exception as e:
+                db.rollback()
+                failed_items.append({
+                    "id": student_id,
+                    "reason": f"重置失败: {str(e)}"
+                })
+                fail_count += 1
+        
+        db.commit()
+        
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"批量重置密码失败: {str(e)}")
+    
+    return BatchOperationResult(
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(req.ids),
+        failed_items=failed_items,
+        message=f"成功重置 {success_count} 个学生密码，失败 {fail_count} 个"
+    )

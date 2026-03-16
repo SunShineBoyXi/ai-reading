@@ -83,11 +83,11 @@ def list_questions(
     status: Optional[int] = None,
     book_name: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取题目列表"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     query = db.query(Question)
@@ -150,11 +150,11 @@ def list_questions(
 def create_question(
     question_data: QuestionCreate,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """创建题目"""
     # 只有管理员可以创建
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     # 验证题目类型和选项
@@ -173,7 +173,7 @@ def create_question(
         difficulty=question_data.difficulty,
         category=question_data.category,
         book_name=question_data.book_name,
-        creator_id=current_user["user_id"],
+        creator_id=current_user.id,
         status=question_data.status
     )
     db.add(new_question)
@@ -193,11 +193,11 @@ def create_question(
 def get_question_detail(
     question_id: int,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取题目详情"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     question = db.query(Question).filter(Question.id == question_id).first()
@@ -218,11 +218,11 @@ def update_question(
     question_id: int,
     question_data: QuestionUpdate,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """更新题目"""
     # 只有管理员可以更新
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     question = db.query(Question).filter(Question.id == question_id).first()
@@ -251,11 +251,11 @@ def audit_question(
     question_id: int,
     audit_data: QuestionAudit,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """审核题目"""
     # 只有管理员可以审核
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     question = db.query(Question).filter(Question.id == question_id).first()
@@ -267,7 +267,7 @@ def audit_question(
     
     # 更新审核信息
     question.status = audit_data.status
-    question.audit_user_id = current_user["user_id"]
+    question.audit_user_id = current_user.id
     question.audit_time = datetime.now()
     question.audit_comment = audit_data.audit_comment
     
@@ -280,11 +280,11 @@ def audit_question(
 def delete_question(
     question_id: int,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """删除题目"""
     # 只有管理员可以删除
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     question = db.query(Question).filter(Question.id == question_id).first()
@@ -304,11 +304,11 @@ def delete_question(
 @router.get("/statistics/overview", response_model=dict)
 def get_question_statistics(
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取题目统计"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     # 总数统计

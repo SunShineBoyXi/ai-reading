@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import router from './router'
 import App from './App.vue'
 import './style.css'
+import { Agentation } from 'agentation'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -14,6 +15,9 @@ const pinia = createPinia()
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component)
 }
+
+// 注册 Agentation 组件
+app.component('Agentation', Agentation)
 
 app.use(pinia)
 app.use(router)

@@ -47,13 +47,22 @@ const rules = {
 }
 
 async function handleLogin() {
-  await formRef.value.validate()
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
+  
   loading.value = true
   try {
     const res = await login(form)
     userStore.setUser(res)
     ElMessage.success('登录成功')
-    router.push('/')
+    // 修复：跳转到 dashboard 而不是根路径
+    await router.push('/dashboard')
+  } catch (err) {
+    console.error('登录失败:', err)
+    ElMessage.error(err.response?.data?.detail || '登录失败')
   } finally {
     loading.value = false
   }

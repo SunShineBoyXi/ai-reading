@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.models.user import SysUser
 from app.models.question import AnswerRecord
 from app.models.student import Student
 from app.models.class_model import ActivityLog
@@ -17,11 +18,11 @@ router = APIRouter(prefix="/api/statistics", tags=["数据统计"])
 @router.get("/overview", response_model=dict)
 def get_overview_statistics(
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取概览统计"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     today = datetime.now().date()
@@ -68,11 +69,11 @@ def get_overview_statistics(
 def get_daily_active_statistics(
     days: int = Query(7, ge=1, le=365),
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取日活统计"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     end_date = datetime.now().date()
@@ -120,11 +121,11 @@ def get_daily_active_statistics(
 def get_answer_rate_statistics(
     days: int = Query(7, ge=1, le=365),
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取答题率统计"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     end_date = datetime.now().date()
@@ -183,11 +184,11 @@ def list_answer_records(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取答题记录列表"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     query = db.query(AnswerRecord)
@@ -245,11 +246,11 @@ def list_answer_records(
 def get_answer_record_detail(
     record_id: int,
     db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: SysUser = Depends(get_current_user)
 ):
     """获取答题记录详情"""
     # 只有管理员可以访问
-    if current_user["role"] not in [0, 1]:
+    if current_user.role not in [0, 1]:
         raise HTTPException(status_code=403, detail="权限不足")
     
     record = db.query(AnswerRecord).filter(AnswerRecord.id == record_id).first()
